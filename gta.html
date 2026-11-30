@@ -581,7 +581,23 @@
 
     <script>
         /* ================= GOOGLE APPS SCRIPT LEADERBOARD ENDPOINT ================= */
-        const GOOGLE_SHEET_API_URL = "https://script.google.com/macros/s/AKfycbyzOw5I6b3I1sxuE4R36PvjJ4Rm3S6iNLrvLanN6_0L-oLfmtNMfe-RhUQBJVoioGcC/exec";
+        let GOOGLE_SHEET_API_URL = "";
+        let runtimeConfigLoaded = false;
+        async function ensureRuntimeConfig() {
+            if (runtimeConfigLoaded) return;
+            runtimeConfigLoaded = true;
+            if (!/^https?:$/.test(window.location.protocol)) return;
+            try {
+                const r = await fetch("/api/config");
+                if (r.ok) {
+                    const cfg = await r.json();
+                    if (cfg && typeof cfg.sheetExecUrl === "string" && cfg.sheetExecUrl.startsWith("https://")) {
+                        GOOGLE_SHEET_API_URL = cfg.sheetExecUrl.trim();
+                    }
+                }
+            } catch (e) {}
+        }
+        ensureRuntimeConfig();
 
         /* ================= TEST MODE FLAG ================= */
         const DEV_UNLOCK_ALL = false;
@@ -1461,6 +1477,7 @@
         let latestLeaderboardPayload = null;
 
         async function syncScoreWithGoogleSheets(isSubmit = false) {
+            await ensureRuntimeConfig();
             const vehSpec = VEHICLES_DATA.find(v => v.id === saveData.selectedVehicle) || VEHICLES_DATA[0];
             const isConfigured = GOOGLE_SHEET_API_URL && GOOGLE_SHEET_API_URL.startsWith("https://");
 
