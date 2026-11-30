@@ -1,12 +1,14 @@
 {
-  "headers": [
-    {
-      "rewrites": [
+  "$schema": "https://vercel.sh",
+  "rewrites": [
     {
       "source": "/",
       "destination": "/gta.html"
     }
   ],
+  "headers": [
+    {
+      "source": "/(.*)",
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
