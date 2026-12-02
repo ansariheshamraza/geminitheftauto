@@ -1628,39 +1628,11 @@
         let latestLeaderboardPayload = null;
 
         async function syncScoreWithGoogleSheets(isSubmit = false) {
-            await ensureRuntimeConfig();
             const vehSpec = VEHICLES_DATA.find(v => v.id === saveData.selectedVehicle) || VEHICLES_DATA[0];
             const isConfigured = GOOGLE_SHEET_API_URL && GOOGLE_SHEET_API_URL.startsWith("https://");
 
             if (!isConfigured) {
-                const seedList = [
-                    { playerId: "seed_1", name: "Aryan_Mumbai", country: "IN", vehicle: "5. Formula One F1 GP", coins: 115, points: 240, referrals: 4 },
-                    { playerId: "seed_2", name: "Zoya_GT", country: "AE", vehicle: "4. Desert Camel", coins: 90, points: 185, referrals: 2 },
-                    { playerId: "seed_3", name: "Kabir_Drift", country: "QA", vehicle: "2. Velocity Superbike", coins: 64, points: 130, referrals: 1 },
-                    { playerId: "seed_4", name: "Rhea_Speed", country: "US", vehicle: "3. Metro Transport Bus", coins: 38, points: 75, referrals: 0 },
-                    { playerId: "seed_5", name: "Dev_Rookie", country: "GB", vehicle: "1. Nano City Compact", coins: 14, points: 30, referrals: 0 }
-                ];
-                const meEntry = {
-                    playerId: saveData.playerId,
-                    name: saveData.racerName || "Racer",
-                    country: saveData.country,
-                    vehicle: vehSpec.name,
-                    coins: saveData.coins,
-                    points: saveData.points,
-                    referrals: saveData.referrals
-                };
-                const all = [...seedList, meEntry];
-                const racers = all.slice().sort((a, b) => (b.points - a.points) || (b.coins - a.coins)).map((r, i) => ({ rank: i + 1, ...r }));
-                const referrers = all.slice().sort((a, b) => (b.referrals - a.referrals) || (b.points - a.points)).map((r, i) => ({ rank: i + 1, ...r }));
-                return {
-                    ok: true,
-                    offlinePreview: true,
-                    top100Racers: racers.slice(0, 100),
-                    top100Referrers: referrers.slice(0, 100),
-                    playerRacerRank: racers.find(r => r.playerId === saveData.playerId),
-                    playerReferrerRank: referrers.find(r => r.playerId === saveData.playerId),
-                    totalPlayers: all.length
-                };
+                return { ok: false, error: "Apps Script URL missing" };
             }
 
             try {
@@ -1668,6 +1640,7 @@
                 if (isSubmit) {
                     res = await fetch(GOOGLE_SHEET_API_URL, {
                         method: "POST",
+                        redirect: "follow",
                         headers: { "Content-Type": "text/plain;charset=utf-8" },
                         body: JSON.stringify({
                             playerId: saveData.playerId,
@@ -1682,20 +1655,56 @@
                         })
                     });
                 } else {
-                    res = await fetch(`${GOOGLE_SHEET_API_URL}?playerId=${encodeURIComponent(saveData.playerId)}`);
+                    const cacheBuster = Date.now();
+                    res = await fetch(`${GOOGLE_SHEET_API_URL}?playerId=${encodeURIComponent(saveData.playerId)}&_t=${cacheBuster}`, {
+                        method: "GET",
+                        redirect: "follow"
+                    });
                 }
-                const data = await res.json();
+
+                const rawText = await res.text();
+                let data;
+                try {
+                    data = JSON.parse(rawText);
+                } catch (parseErr) {
+                    console.error("Apps Script returned non-JSON:", rawText.slice(0, 300));
+                    return { ok: false, error: "Apps Script deployment permission/HTML error" };
+                }
+
                 if (data && data.ok) {
+                    let changed = false;
+
                     if (data.playerReferrerRank && typeof data.playerReferrerRank.referrals === "number") {
-                        saveData.referrals = Math.max(saveData.referrals, data.playerReferrerRank.referrals);
+                        if (data.playerReferrerRank.referrals > saveData.referrals) {
+                            saveData.referrals = Math.floor(data.playerReferrerRank.referrals);
+                            changed = true;
+                        }
+                    }
+
+                    if (data.playerRacerRank) {
+                        if (typeof data.playerRacerRank.points === "number" && data.playerRacerRank.points > saveData.points) {
+                            saveData.points = Math.floor(data.playerRacerRank.points);
+                            changed = true;
+                        }
+                        if (typeof data.playerRacerRank.coins === "number" && data.playerRacerRank.coins > saveData.coins) {
+                            saveData.coins = Math.floor(data.playerRacerRank.coins);
+                            changed = true;
+                        }
+                    }
+
+                    if (changed) {
                         writeSave();
+                        updateCurrencyUI();
                     }
                     return data;
+                } else {
+                    return { ok: false, error: (data && data.error) || "Unknown sheet error" };
                 }
-            } catch (err) {}
-            return null;
+            } catch (err) {
+                console.error("Google Sheet sync failed:", err);
+                return { ok: false, error: err.message || "Network error" };
+            }
         }
-
         function getRankBadgeHtml(rank) {
             if (rank === 1) return `<span class="badge-podium badge-1">🥇 1ST</span>`;
             if (rank === 2) return `<span class="badge-podium badge-2">🥈 2ND</span>`;
@@ -3657,6 +3666,16 @@
             openProfileSetup();
         } else {
             showScreen("screen-home");
+        }
+
+        if (!saveData.profileCreated) {
+            openProfileSetup();
+        } else {
+            showScreen("screen-home");
+            // Pull latest coins, points, and referrals from Google Sheets on launch
+            syncScoreWithGoogleSheets(false).then(res => {
+                if (res && res.ok) updateCurrencyUI();
+            });
         }
 
         animate();
